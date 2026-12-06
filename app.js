@@ -1,11 +1,11 @@
 import { pendingReminders } from "./reminders.mjs?v=13.1";
-import { MEDAL_LEVELS, orderedMedals, reorderMedals } from "./medal-order.mjs?v=13.1";
+import { featuredMedal, MEDAL_LEVELS, orderedMedals, reorderMedals } from "./medal-order.mjs?v=13.2";
 
 const STORE_KEY = "og-esports-club-v2";
 const SESSION_KEY = "og-esports-session-v2";
 const TOKEN_KEY = "og-esports-token-v2";
 const PREF_KEY = "og-esports-preferences-v2";
-const APP_VERSION = "13.1";
+const APP_VERSION = "13.2";
 const MATCHES_PER_PAGE = 10;
 const TRAINING_RECORDS_PER_PAGE = 10;
 
@@ -55,7 +55,7 @@ const INITIAL_DATA = {
 const TEXT = {
   zh: {
     appName: "OG电子竞技数据服务中心",
-    loginSubtitle: "V13.1\u00a0 ©OJiPC Gaming",
+    loginSubtitle: "V13.2\u00a0 ©OJiPC Gaming",
     login: "登录数据中心",
     identityCode: "统一身份识别码",
     password: "密码",
@@ -117,7 +117,7 @@ const TEXT = {
   },
   en: {
     appName: "OG Esports Data Center",
-    loginSubtitle: "V13.1\u00a0 ©OJiPC Gaming",
+    loginSubtitle: "V13.2\u00a0 ©OJiPC Gaming",
     login: "Sign In",
     identityCode: "Identity Code",
     password: "Password",
@@ -368,7 +368,7 @@ function replaceLocalPersonalRecords(match, records) {
 }
 
 function saveData() {
-  if (!authToken) return Promise.resolve();
+  if (!authToken) return Promise.resolve(false);
   const payload = JSON.stringify({ state: data });
   savingData = true;
   syncStatus = "正在保存到云端...";
@@ -384,11 +384,13 @@ function saveData() {
       savingData = false;
       syncStatus = `已保存 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`;
       render();
+      return true;
     })
     .catch((error) => {
       savingData = false;
       syncStatus = `保存失败：${error.message}`;
       render();
+      return false;
     });
   return saveQueue;
 }
@@ -628,7 +630,7 @@ function render() {
               <span>${escapeHtml(user.role)}</span>
               <span>${t("code")} ${escapeHtml(user.identityCode)}</span>
             </div>
-            <div class="sidebar-medals">${renderMemberMedals(user.identityCode, 1)}</div>
+            <div class="sidebar-medals">${renderMemberMedals(user.identityCode)}</div>
           </div>
         </div>
         <nav class="nav">
@@ -1413,7 +1415,7 @@ function renderTeamCard(member, selectedCode) {
       <span class="identity">${escapeHtml(member.gameId)}</span>
       <span class="meta">${escapeHtml(member.name)} · ${escapeHtml(member.role)} · ${escapeHtml(member.identityCode)}</span>
       <span class="mini-stat">Rating ${stats.rating.toFixed(2)} · ADR ${stats.adr.toFixed(1)} · ${stats.count} 场</span>
-      <span class="sidebar-medals">${renderMemberMedals(member.identityCode, 1)}</span>
+      <span class="sidebar-medals">${renderMemberMedals(member.identityCode)}</span>
     </button>
   `;
 }
@@ -1431,7 +1433,7 @@ function renderMemberHome(member, viewer) {
           <div>
             <h3>${t("memberHome")} · ${escapeHtml(member.gameId)}</h3>
             <div class="meta">${escapeHtml(member.name)} · ${escapeHtml(member.role)} · ${t("code")} ${escapeHtml(member.identityCode)}</div>
-            <div class="sidebar-medals">${renderMemberMedals(member.identityCode, 1)}</div>
+            <div class="sidebar-medals">${renderMemberMedals(member.identityCode)}</div>
           </div>
         </div>
       </div>
@@ -1979,7 +1981,7 @@ function renderUsers(user) {
           <form class="form-grid" data-form="profile" data-code="${member.identityCode}">
             <div class="user-card wide">
               ${avatarMarkup(member)}
-              <div><span class="identity">${escapeHtml(member.gameId)}</span><div class="meta">${escapeHtml(member.name)} · ${escapeHtml(member.role)}</div>${renderMemberMedals(member.identityCode, 1)}</div>
+              <div><span class="identity">${escapeHtml(member.gameId)}</span><div class="meta">${escapeHtml(member.name)} · ${escapeHtml(member.role)}</div>${renderMemberMedals(member.identityCode)}</div>
             </div>
             <div class="grid two">
               <div class="field"><label>上传头像</label><input name="avatar" type="file" accept="image/*" /></div>
@@ -2101,6 +2103,7 @@ function renderMedalVault(user) {
   const admin = isAdmin(user);
   const canReorder = admin || member.identityCode === user.identityCode;
   const medals = orderedMedals(data.medals, member.identityCode);
+  const featured = featuredMedal(medals, member);
   return `
     <dialog class="medal-vault" aria-labelledby="medal-vault-title">
       <div class="medal-vault-inner">
@@ -2112,7 +2115,10 @@ function renderMedalVault(user) {
           ${MEDAL_LEVELS.map((level) => {
             const items = medals.filter((medal) => medal.level === level.id);
             return `<section class="vault-group"><h3>${level.label} <span>${items.length}</span></h3>
-              ${items.length ? `<ol>${items.map((medal, index) => renderVaultRow(medal, items, index, canReorder && !savingData, admin)).join("")}</ol>` : `<p class="date-line">暂无</p>`}
+              ${items.length ? `<ol>${items.map((medal, index) =>
+                renderVaultRow(medal, items, index, {
+                  canReorder, admin, displayed: featured?.id === medal.id, selected: member.featuredMedalId === medal.id,
+                })).join("")}</ol>` : `<p class="date-line">暂无</p>`}
             </section>`;
           }).join("")}
         </div>
@@ -2120,15 +2126,19 @@ function renderMedalVault(user) {
     </dialog>`;
 }
 
-function renderVaultRow(medal, items, index, canReorder, admin) {
+function renderVaultRow(medal, items, index, { canReorder, admin, displayed, selected }) {
   const id = escapeHtml(medal.id);
   const title = escapeHtml(medal.text);
   const move = (target, icon, label) => `<button class="icon-button" type="button" data-action="move-medal" data-id="${id}"
-    data-target="${escapeHtml(target?.id || "")}" aria-label="${label} ${title}" title="${label}" ${target ? "" : "disabled"}>${navIcon(icon)}</button>`;
-  return `<li class="vault-row ${medal.level}" ${canReorder ? `draggable="true" data-drag-medal="${id}"` : ""}>
-    <span class="vault-order" ${canReorder ? 'data-medal-drag-handle' : ""}>${String(index + 1).padStart(2, "0")}</span>
+    data-target="${escapeHtml(target?.id || "")}" aria-label="${label} ${title}" title="${label}" ${target && !savingData ? "" : "disabled"}>${navIcon(icon)}</button>`;
+  const draggable = canReorder && !savingData;
+  return `<li class="vault-row ${medal.level}" ${draggable ? `draggable="true" data-drag-medal="${id}"` : ""}>
+    <span class="vault-order" ${draggable ? 'data-medal-drag-handle' : ""}>${String(index + 1).padStart(2, "0")}</span>
     <span class="vault-medal-name">${title}</span>
     <span class="vault-actions">
+      ${canReorder ? `<button class="ghost vault-feature" type="button" data-action="feature-medal" data-id="${id}"
+        aria-pressed="${displayed}" aria-label="${displayed ? "展示中" : "展示"} ${title}" ${selected || savingData ? "disabled" : ""}>${displayed ? "展示中" : "展示"}</button>`
+        : displayed ? `<span class="vault-feature-state">展示中</span>` : ""}
       ${canReorder ? move(items[index - 1], "up", "上移") + move(items[index + 1], "down", "下移") : ""}
       ${admin ? `<button class="icon-button vault-delete" type="button" data-action="delete-medal" data-id="${id}"
         aria-label="删除 ${title}" title="删除" ${savingData ? "disabled" : ""}>${navIcon("trash")}</button>` : ""}
@@ -2153,10 +2163,11 @@ function renderMedalLevelOption(level, label, checked = false) {
   `;
 }
 
-function renderMemberMedals(code, limit) {
-  const medals = orderedMedals(data.medals, code).slice(0, limit);
-  if (!medals.length) return `<span class="chip medal-empty">${t("noMedal")}</span>`;
-  return `<div class="medal-list">${medals.map((medal) => `<span class="medal ${escapeHtml(medal.level)}">${escapeHtml(medal.text)}</span>`).join("")}</div>`;
+function renderMemberMedals(code) {
+  const member = userByCode(code);
+  const medal = member && featuredMedal(data.medals, member);
+  if (!medal) return `<span class="chip medal-empty">${t("noMedal")}</span>`;
+  return `<div class="medal-list"><span class="medal ${escapeHtml(medal.level)}">${escapeHtml(medal.text)}</span></div>`;
 }
 
 function renderAnnouncements(user) {
@@ -2324,6 +2335,7 @@ document.addEventListener("click", async (event) => {
     button.innerHTML = navIcon(medalMotionPaused ? "play" : "pause");
   }
   if (action === "move-medal") await reorderMedal(button.dataset.id, button.dataset.target);
+  if (action === "feature-medal") await selectFeaturedMedal(button.dataset.id);
   if (action === "dismiss-reminders") dismissReminders();
   if (action === "open-reminder") {
     const latestTraining = reminders?.training[0];
@@ -3069,9 +3081,25 @@ function deleteMedal(id) {
   if (!isAdmin() || savingData) return;
   const medal = data.medals.find((item) => item.id === id);
   if (!medal || !confirm(`删除「${medal.text}」？`)) return;
+  const member = userByCode(medal.userIdentityCode);
+  if (member?.featuredMedalId === id) delete member.featuredMedalId;
   data.medals = data.medals.filter((item) => item.id !== id);
   saveData();
   render();
+}
+
+async function selectFeaturedMedal(id) {
+  const actor = currentUser();
+  const member = userByCode(tabs.medalUser);
+  if (!actor || !member || savingData || (!isAdmin(actor) && actor.identityCode !== member.identityCode)) return;
+  if (!data.medals.some((medal) => medal.id === id && medal.userIdentityCode === member.identityCode)) return;
+  const previousId = member.featuredMedalId;
+  member.featuredMedalId = id;
+  if (!await saveData()) {
+    if (previousId == null) delete member.featuredMedalId;
+    else member.featuredMedalId = previousId;
+    render();
+  }
 }
 
 async function reorderMedal(sourceId, targetId) {

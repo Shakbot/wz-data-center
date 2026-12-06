@@ -1,6 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MEDAL_LEVELS, orderedMedals, reorderMedals } from "../medal-order.mjs";
+import { featuredMedal, MEDAL_LEVELS, orderedMedals, reorderMedals } from "../medal-order.mjs";
+
+test("card displays the selected medal independently of orbit order", () => {
+  const medals = [
+    { id: "first", userIdentityCode: "04", memberOrder: 1 },
+    { id: "picked", userIdentityCode: "04", memberOrder: 2 },
+    { id: "other", userIdentityCode: "05", memberOrder: 1 },
+  ];
+  const member = { identityCode: "04" };
+  assert.equal(featuredMedal(medals, member).id, "first");
+  member.featuredMedalId = "picked";
+  assert.equal(featuredMedal(medals, member).id, "picked");
+  assert.deepEqual(orderedMedals(medals, "04").map(({ id }) => id), ["first", "picked"]);
+  assert.equal(featuredMedal(medals.filter(({ id }) => id !== "picked"), member).id, "first");
+  member.featuredMedalId = "other";
+  assert.equal(featuredMedal(medals, member).id, "first");
+  assert.equal(featuredMedal([], member), undefined);
+});
 
 test("spacing and order data retain rank within a medal level and enforce ownership", () => {
   const medals = [

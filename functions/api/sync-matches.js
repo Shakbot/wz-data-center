@@ -2,7 +2,7 @@ import { ensureSchema, isAdmin, json, readMatchCatalog, readState, readSyncConte
 import { candidateForExistingMatch, isTrainingCandidate, trainingDefinition } from "./_training-definition.js";
 
 const FIVE_E_BASE = "https://ya-api-app.5eplay.com";
-const SYNC_VERSION = "13.1";
+const SYNC_VERSION = "13.2";
 const SYNC_ROLES = new Set([
   "总教练",
   "常务副总教练",

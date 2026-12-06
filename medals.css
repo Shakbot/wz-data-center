@@ -171,6 +171,23 @@
 .vault-medal-name { overflow-wrap: anywhere; }
 .vault-actions { display: flex; gap: 4px; }
 .vault-actions .icon-button { min-width: 32px; width: 32px; min-height: 34px; padding: 0; }
+.vault-feature, .vault-feature-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 56px;
+  min-height: 34px;
+  padding: 0 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.vault-feature[aria-pressed="true"], .vault-feature-state {
+  background: var(--glass-control);
+  color: var(--orange-2);
+  border-radius: var(--control-radius);
+  opacity: 1;
+}
+.vault-feature[aria-pressed="true"] { border-color: var(--line-strong); }
 .vault-delete { color: var(--danger); }
 @media (max-width: 560px) {
   .medal-inscription { font-size: 10px; }

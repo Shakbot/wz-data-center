@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { MAX_ACTIVITY_IMAGE_BYTES, activityDay, activityStatus, orderActivities, validateActivity } from "../activity/model.mjs";
 import { onRequest } from "../functions/api/activities.js";
+import { onRequestPut as savePlatformState } from "../functions/api/state.js";
 import { ensureSchema, writeState } from "../functions/api/_utils.js";
 import { pendingReminders } from "../reminders.mjs";
 
@@ -72,6 +73,40 @@ function memoryDatabase() {
     },
   };
 }
+
+test("featured medal changes require ownership of the medal and permission to edit the member", async () => {
+  const db = memoryDatabase();
+  await ensureSchema(db);
+  const state = {
+    legacyObserverCleanupV12: true,
+    users: [{ identityCode: "03", role: "一般运动员" }, { identityCode: "04", role: "一般运动员" }],
+    medals: [{ id: "admin-medal", userIdentityCode: "03" }, { id: "member-medal", userIdentityCode: "04" }],
+    announcements: [],
+  };
+  await writeState(db, state);
+  db.prepare("INSERT INTO sessions VALUES (?, ?, ?)").bind("owner-token", "03", "2026-12-06").run();
+  db.prepare("INSERT INTO sessions VALUES (?, ?, ?)").bind("member-token", "04", "2026-12-06").run();
+  const save = async (token, next) => savePlatformState({
+    request: new Request("https://club.test/api/state", {
+      method: "PUT",
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ state: next }),
+    }),
+    env: { DB: db },
+  });
+  const wrongMedal = structuredClone(state);
+  wrongMedal.users[1].featuredMedalId = "admin-medal";
+  assert.equal((await save("member-token", wrongMedal)).status, 400);
+  const wrongMember = structuredClone(state);
+  wrongMember.users[0].featuredMedalId = "admin-medal";
+  assert.equal((await save("member-token", wrongMember)).status, 403);
+  const ownMedal = structuredClone(state);
+  ownMedal.users[1].featuredMedalId = "member-medal";
+  const saved = await save("member-token", ownMedal);
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).state.users[1].featuredMedalId, "member-medal");
+  assert.equal((await save("owner-token", state)).status, 200);
+});
 
 test("activity API checks permissions and revisions and keeps published content separate", async () => {
   const db = memoryDatabase();

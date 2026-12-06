@@ -50,6 +50,7 @@ function hasOnlySelfServiceProfileChanges(previous, next) {
     "fiveEUuid",
     "fiveEAliases",
     "fiveELastSyncAt",
+    "featuredMedalId",
   ]);
   const keys = new Set([...Object.keys(previous), ...Object.keys(next)]);
   for (const key of keys) {
@@ -146,6 +147,12 @@ function hasOnlyAllowedNonAdminChanges(previousState, nextState, identityCode) {
     && hasOnlyOwnAnnouncementReadChanges(previousState?.announcements || [], nextState?.announcements || [], identityCode);
 }
 
+function validateFeaturedMedals(state) {
+  const owners = new Map((state.medals || []).map((medal) => [medal.id, medal.userIdentityCode]));
+  return state.users.every((user) => user.featuredMedalId == null
+    || (typeof user.featuredMedalId === "string" && owners.get(user.featuredMedalId) === user.identityCode));
+}
+
 export async function onRequestGet({ request, env }) {
   try {
     if (!env.DB) return json({ error: "D1 数据库没有绑定到 DB。" }, 500);
@@ -179,8 +186,9 @@ export async function onRequestPut({ request, env }) {
     if (!body.state) return json({ error: "缺少要保存的数据。" }, 400);
 
     if (!isAdmin(actor) && !hasOnlyAllowedNonAdminChanges(state, body.state, session.identity_code)) {
-      return json({ error: "普通成员只能修改自己的资料与训练记录，并标记公告已读。" }, 403);
+      return json({ error: "普通成员只能修改自己的资料、勋章展示与顺序、训练记录，并标记公告已读。" }, 403);
     }
+    if (!validateFeaturedMedals(body.state)) return json({ error: "只能选择该成员已获得的勋章。" }, 400);
 
     stripRetiredObservers(body.state);
     body.state.legacyObserverCleanupV12 = true;

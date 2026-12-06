@@ -10,6 +10,12 @@ export function orderedMedals(medals, code) {
       || String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
 }
 
+export function featuredMedal(medals, member) {
+  const selected = medals.find((medal) =>
+    medal.userIdentityCode === member.identityCode && medal.id === member.featuredMedalId);
+  return selected || orderedMedals(medals, member.identityCode)[0];
+}
+
 export function reorderMedals(medals, sourceId, targetId, actorCode, isAdmin) {
   const source = medals.find((medal) => medal.id === sourceId);
   const target = medals.find((medal) => medal.id === targetId);

@@ -92,7 +92,7 @@ try {
   context.on("page", (tab) => tab.on("pageerror", (error) => errors.push(error.message)));
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(origin);
-  await page.getByText("V13.1  ©OJiPC Gaming", { exact: true }).waitFor();
+  await page.getByText("V13.2  ©OJiPC Gaming", { exact: true }).waitFor();
   assert.ok(await page.locator(".login-bg-image").evaluate((image) => image.getBoundingClientRect().right <= document.querySelector(".login-panel").getBoundingClientRect().left));
   if (process.env.OGDC_QA_DIR) await page.screenshot({ path: `${process.env.OGDC_QA_DIR}/v131-login.png` });
   await page.evaluate(() => localStorage.setItem("og-esports-token-v2", "token-03"));
@@ -119,6 +119,12 @@ try {
   await vault.locator('[data-drag-medal="gold-3"]').dragTo(vault.locator('[data-drag-medal="gold-0"]'));
   await vault.getByText(/已保存/).waitFor();
   assert.equal(await page.locator(".medal-orbit.gold button").first().getAttribute("title"), "金质荣誉 4");
+  const silver = vault.getByRole("button", { name: "展示 银质荣誉 2", exact: true });
+  assert.equal(await silver.evaluate((button) => button.nextElementSibling.dataset.action), "move-medal");
+  await silver.click();
+  await vault.getByRole("button", { name: "展示中 银质荣誉 2", exact: true }).waitFor();
+  await vault.getByText(/已保存/).waitFor();
+  assert.equal(await page.locator(".medal-orbit.silver button").first().getAttribute("title"), "银质荣誉 1");
   page.once("dialog", (dialog) => dialog.accept());
   await vault.getByRole("button", { name: "删除 铜质荣誉 10", exact: true }).click();
   await vault.getByText(/已保存/).waitFor();
@@ -197,15 +203,22 @@ try {
   await page.getByLabel("选择成员").selectOption("03");
   await page.getByRole("button", { name: "查看 OG_765 的全部勋章" }).click();
   const memberVault = page.getByRole("dialog", { name: "OG_765 · 全部勋章" });
-  assert.equal(await memberVault.locator("[draggable], [data-action=move-medal], [data-action=delete-medal]").count(), 0);
+  assert.equal(await memberVault.locator("[draggable], [data-action=move-medal], [data-action=delete-medal], [data-action=feature-medal]").count(), 0);
   await memberVault.getByRole("button", { name: "关闭" }).click();
   await page.getByLabel("选择成员").selectOption("04");
   if (process.env.OGDC_QA_DIR) await page.screenshot({ path: `${process.env.OGDC_QA_DIR}/v131-medals-mobile.png`, fullPage: true });
   await page.getByRole("button", { name: "查看 OG_WiFi 的全部勋章" }).click();
   assert.equal(await vault.locator("[data-action=delete-medal]").count(), 0);
+  await vault.getByRole("button", { name: "展示中 银质荣誉 2", exact: true }).waitFor();
   await vault.getByRole("button", { name: "上移 金质荣誉 1", exact: true }).click();
   await vault.getByText(/已保存/).waitFor();
   assert.equal(await page.locator(".medal-orbit.gold button").first().getAttribute("title"), "金质荣誉 1");
+  assert.equal(await page.locator(".sidebar-profile .medal").textContent(), "银质荣誉 2");
+  await vault.getByRole("button", { name: "展示 铜质荣誉 3", exact: true }).click();
+  await vault.getByText(/已保存/).waitFor();
+  assert.equal(await page.locator(".sidebar-profile .medal").textContent(), "铜质荣誉 3");
+  await page.reload();
+  await page.locator(".sidebar-profile .medal").getByText("铜质荣誉 3", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log("Desktop and mobile activity and reminder flows passed");
 } finally {
