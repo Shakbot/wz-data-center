@@ -1,6 +1,6 @@
 import { deleteMatchCatalog, deleteMatchDetails, ensureSchema, isAdmin, json, readMatchCatalog, readState, userFromRequest, writeState } from "./_utils.js";
 
-const SYNC_VERSION = "12.0 Win";
+const SYNC_VERSION = "13.0";
 
 function collectRequestKeys(body) {
   const keys = new Set();

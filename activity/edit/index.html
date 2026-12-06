@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>编辑活动 · OGDC</title>
+  <link rel="icon" href="/assets/ogdc-icon.png">
+  <link rel="stylesheet" href="/styles.css?v=13.0">
+  <link rel="stylesheet" href="/design.css?v=13.0">
+  <link rel="stylesheet" href="/activity/activity.css?v=13.0">
+</head>
+<body class="activity-page">
+  <main class="activity-shell editor-shell">
+    <header class="activity-header">
+      <div><a class="activity-back" href="/">OGDC</a><h1>活动编辑</h1></div>
+      <a class="ghost activity-button" href="/activity/show/" target="_blank" rel="noopener">打开活动中心</a>
+    </header>
+    <p id="editor-status" role="status" aria-live="polite">正在验证管理员权限</p>
+    <div id="activity-editor" class="editor-layout" hidden>
+      <aside class="editor-library" aria-labelledby="editor-library-title">
+        <div class="editor-library-head"><h2 id="editor-library-title">活动列表</h2><button class="ghost" type="button" id="new-activity">新增</button></div>
+        <div id="editor-list"></div>
+      </aside>
+      <form id="activity-form" class="editor-form">
+        <fieldset id="edit-fields">
+          <div class="editor-metadata">
+            <label class="field"><span>活动名称</span><input name="title" maxlength="120" required></label>
+            <label class="field"><span>开始日期</span><input name="start" type="date" required></label>
+            <label class="field"><span>结束日期</span><input name="end" type="date" required></label>
+          </div>
+          <div class="editor-toolbar" role="group" aria-label="插入内容">
+            <button class="ghost" type="button" data-add="heading">标题</button>
+            <button class="ghost" type="button" data-add="text">正文</button>
+            <button class="ghost" type="button" data-add="image">图片</button>
+            <button class="ghost" type="button" data-add="video">视频</button>
+            <button class="ghost" type="button" data-add="audio">音频</button>
+            <button class="ghost" type="button" data-add="link">链接</button>
+            <button class="ghost" type="button" data-add="html">HTML</button>
+          </div>
+          <div id="editor-blocks" class="editor-blocks"></div>
+          <footer class="editor-actions">
+            <button class="danger" type="button" id="delete-activity" hidden>移除</button>
+            <button class="ghost" type="button" id="preview-activity">预览</button>
+            <button class="ghost" type="submit" value="draft">保存草稿</button>
+            <button class="primary" type="submit" value="publish">发布</button>
+          </footer>
+        </fieldset>
+      </form>
+    </div>
+    <dialog id="editor-preview" class="activity-preview" aria-labelledby="preview-title">
+      <header><h2 id="preview-title">活动预览</h2><form method="dialog"><button class="icon-button" aria-label="关闭">×</button></form></header>
+      <article id="preview-content"></article>
+    </dialog>
+  </main>
+  <script type="module" src="/activity/edit.mjs?v=13.0"></script>
+</body>
+</html>

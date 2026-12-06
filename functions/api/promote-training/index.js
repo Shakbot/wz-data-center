@@ -56,10 +56,12 @@ export async function onRequestPost({ request, env }) {
       for (const record of records) {
         if (!isTrainingEligible(state, record.userIdentityCode)) continue;
         record.seasonId = selectedSeason.id;
-        if (!record.trainingIncluded) promotedRecords += 1;
+        if (!record.trainingIncluded) {
+          promotedRecords += 1;
+          record.trainingPromotedAt = new Date().toISOString();
+        }
         record.trainingIncluded = true;
         record.trainingMatchId = matchRecordId || matchId;
-        record.trainingPromotedAt = new Date().toISOString();
       }
 
       promotedMatches.push({

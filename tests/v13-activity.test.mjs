@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { activityDay, activityStatus, orderActivities, validateActivity } from "../activity/model.mjs";
+import { onRequest } from "../functions/api/activities.js";
+import { ensureSchema, writeState } from "../functions/api/_utils.js";
+import { pendingReminders } from "../reminders.mjs";
+
+test("reminders use publication, grant and actual training submission times", () => {
+  const now = Date.parse("2026-12-06T10:00:00Z");
+  const before = (days) => new Date(now - days * 86400000).toISOString();
+  const state = {
+    announcements: [
+      { id: "open", createdAt: before(30) },
+      { id: "read", createdAt: before(1), readBy: ["03"] },
+      { id: "expired", createdAt: before(30.01) },
+      { id: "future", createdAt: before(-1) },
+    ],
+    medals: [
+      { id: "mine", userIdentityCode: "03", createdAt: before(7) },
+      { id: "other", userIdentityCode: "04", createdAt: before(1) },
+    ],
+  };
+  const training = [
+    { id: "new", createdAt: before(3), date: "2025-06-12" },
+    { id: "promoted", trainingIncluded: true, trainingPromotedAt: before(1), createdAt: before(15) },
+    { id: "old-edited", createdAt: before(4), updatedAt: before(1) },
+  ];
+  const result = pendingReminders(state, "03", training, now);
+  assert.deepEqual(result.announcements.map(({ id }) => id), ["open"]);
+  assert.deepEqual(result.medals.map(({ id }) => id), ["mine"]);
+  assert.deepEqual(result.training.map(({ id }) => id), ["promoted", "new"]);
+});
+
+test("activity dates include both endpoints in the Asia/Shanghai time zone", () => {
+  const base = { id: "current", title: "Club event", start: "2026-12-06", end: "2026-12-06", blocks: [] };
+  assert.equal(activityDay(new Date("2026-12-05T16:00:00Z")), "2026-12-06");
+  assert.equal(activityStatus(base, "2026-12-06"), "current");
+  assert.equal(activityStatus(base, "2026-12-07"), "past");
+  assert.equal(activityStatus(base, "2026-12-05"), "upcoming");
+  assert.deepEqual(orderActivities([{ ...base, id: "past", start: "2026-12-05", end: "2026-12-05" }, base], "2026-12-06").map(({ id }) => id), ["current", "past"]);
+  assert.throws(() => validateActivity({ ...base, end: "2026-12-32" }));
+  assert.throws(() => validateActivity({ ...base, blocks: [{ type: "link", value: "http://example.test/" }] }));
+});
+
+function memoryDatabase() {
+  const sqlite = new DatabaseSync(":memory:");
+  return {
+    prepare(query) {
+      const statement = sqlite.prepare(query);
+      function wrap(args = []) {
+        return {
+          bind: (...values) => wrap(values),
+          first: () => statement.get(...args) || null,
+          all: () => ({ results: statement.all(...args) }),
+          run: () => ({ meta: { changes: statement.run(...args).changes } }),
+        };
+      }
+      return wrap();
+    },
+  };
+}
+
+test("activity API checks permissions and revisions and keeps published content separate", async () => {
+  const db = memoryDatabase();
+  await ensureSchema(db);
+  await writeState(db, { legacyObserverCleanupV12: true, users: [
+    { identityCode: "03", role: "一般运动员" }, { identityCode: "04", role: "一般运动员" },
+  ] });
+  db.prepare("INSERT INTO sessions VALUES (?, ?, ?)").bind("owner-token", "03", "2026-12-06").run();
+  db.prepare("INSERT INTO sessions VALUES (?, ?, ?)").bind("member-token", "04", "2026-12-06").run();
+  function call(path, token, method = "GET", body) {
+    const request = new Request(`https://club.test/api/activities${path}`, {
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+      method,
+      body: body && JSON.stringify(body),
+    });
+    return onRequest({ request, env: { DB: db } });
+  }
+  const activity = { title: "Club Event", start: activityDay(), end: activityDay(), blocks: [{ type: "text", value: "Practice" }] };
+  assert.equal((await call("", null)).status, 401);
+  assert.equal((await call("?scope=manage", "member-token")).status, 403);
+  assert.equal((await call("", "member-token", "POST", { action: "draft", activity })).status, 403);
+  const draft = await call("", "owner-token", "POST", { action: "draft", activity });
+  assert.equal(draft.status, 201);
+  const { id, revision } = (await draft.json()).activity;
+  assert.deepEqual((await (await call("", "member-token")).json()).activities, []);
+  const future = { ...activity, start: "9999-01-01", end: "9999-01-02" };
+  const scheduled = await call("", "owner-token", "POST", { action: "publish", activity: future });
+  assert.equal(scheduled.status, 201);
+  const scheduledId = (await scheduled.json()).activity.id;
+  assert.equal((await call(`?id=${scheduledId}`, "member-token")).status, 404);
+  assert.deepEqual((await (await call("", "member-token")).json()).activities, []);
+  assert.equal((await call(`?id=${id}`, "member-token")).status, 404);
+  const published = await call(`?id=${id}`, "owner-token", "POST", { action: "publish", activity, revision });
+  assert.equal(published.status, 200);
+  const update = { ...activity, title: "Unpublished change" };
+  const save = await call(`?id=${id}`, "owner-token", "POST", { action: "draft", activity: update, revision: 2 });
+  assert.equal(save.status, 200);
+  assert.equal((await (await call(`?id=${id}`, "member-token")).json()).activity.title, "Club Event");
+  assert.equal((await (await call(`?scope=manage&id=${id}`, "owner-token")).json()).activity.title, "Unpublished change");
+  assert.equal((await call(`?id=${id}`, "owner-token", "DELETE", { revision: 2 })).status, 409);
+  assert.equal((await call(`?id=${id}`, "owner-token", "DELETE", { revision: 3 })).status, 200);
+  assert.deepEqual((await (await call("", "member-token")).json()).activities, []);
+});

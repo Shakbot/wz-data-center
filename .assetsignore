@@ -1,4 +1,5 @@
 .wrangler
+tests
 DEPLOY.md
 schema
 wrangler.example.toml

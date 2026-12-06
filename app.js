@@ -1,8 +1,10 @@
+import { pendingReminders } from "./reminders.mjs?v=13.0";
+
 const STORE_KEY = "og-esports-club-v2";
 const SESSION_KEY = "og-esports-session-v2";
 const TOKEN_KEY = "og-esports-token-v2";
 const PREF_KEY = "og-esports-preferences-v2";
-const APP_VERSION = "12.0 Win";
+const APP_VERSION = "13.0";
 const MATCHES_PER_PAGE = 10;
 const TRAINING_RECORDS_PER_PAGE = 10;
 
@@ -52,7 +54,7 @@ const INITIAL_DATA = {
 const TEXT = {
   zh: {
     appName: "OG电子竞技数据服务中心",
-    loginSubtitle: "V12.0 Win  ©OJiPC Gaming",
+    loginSubtitle: "V13.0\u00a0 ©OJiPC Gaming",
     login: "登录数据中心",
     identityCode: "统一身份识别码",
     password: "密码",
@@ -114,7 +116,7 @@ const TEXT = {
   },
   en: {
     appName: "OG Esports Data Center",
-    loginSubtitle: "V12.0 Win  ©OJiPC Gaming",
+    loginSubtitle: "V13.0\u00a0 ©OJiPC Gaming",
     login: "Sign In",
     identityCode: "Identity Code",
     password: "Password",
@@ -185,6 +187,7 @@ let booting = true;
 let syncStatus = "";
 let selectedMatchId = "";
 let selectedAnnouncementId = "";
+let reminders = null;
 let selectedMatchScope = "full";
 let selectedMatchIds = new Set();
 let selectedRecordIds = new Set();
@@ -629,6 +632,7 @@ function render() {
         <nav class="nav">
           ${navButton("dashboard", "dashboard", t("dashboard"))}
           ${navButton("team", "team", t("team"))}
+          ${navButton("activity", "seasons", "活动中心")}
           ${navButton("matches", "matches", t("matches"))}
           ${navButton("records", "records", t("records"))}
           ${navButton("users", "users", t("users"))}
@@ -643,7 +647,7 @@ function render() {
       </aside>
       <section class="content">
         <div class="topbar">
-          <button class="icon-button mobile-nav-toggle" data-action="toggle-nav" aria-label="Menu">☰</button>
+          <button class="icon-button mobile-nav-toggle" data-action="toggle-nav" aria-label="菜单">${navIcon("menu")}</button>
           <div>
             <h2>${escapeHtml(viewTitle())}</h2>
             <div class="chips">
@@ -665,8 +669,10 @@ function render() {
     </div>
     ${selectedMatchId ? renderMatchDetail(selectedMatchId) : ""}
     ${selectedAnnouncementId ? renderAnnouncementDetail(selectedAnnouncementId, user) : ""}
+    ${reminders ? renderReminders() : ""}
     ${renderBusyOverlay()}
   `;
+  if (reminders) app.querySelector(".reminder-dialog").showModal();
 }
 
 function navButton(id, icon, label, enabled = true, badge = 0) {
@@ -694,6 +700,10 @@ function navIcon(icon) {
     collapse: '<path d="M15 5 8 12l7 7"/>',
     expand: '<path d="m9 5 7 7-7 7"/>',
     logout: '<path d="M10 4H5v16h5M14 8l4 4-4 4m4-4H9"/>',
+    menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    next: '<path d="m9 6 6 6-6 6"/>',
+    edit: '<path d="m14 6 4 4M4 20l4-.8L20 7l-4-4L4.8 15.2 4 20Z"/>',
+    close: '<path d="m6 6 12 12M18 6 6 18"/>',
   };
   return `<svg class="nav-svg" viewBox="0 0 24 24" aria-hidden="true">${paths[icon] || paths.dashboard}</svg>`;
 }
@@ -719,6 +729,7 @@ function viewTitle() {
     dashboard: t("dashboard"),
     team: t("team"),
     member: t("memberHome"),
+    activity: "活动中心",
     matches: t("matches"),
     records: t("records"),
     seasons: t("seasons"),
@@ -746,7 +757,7 @@ function renderLogin() {
           <div class="brand-line">
             <div class="logo-mark"></div>
             <div>
-              <strong>OG Club Console</strong>
+              <strong>OGDC</strong>
               <span>${t("defaultPassword")}</span>
             </div>
           </div>
@@ -760,8 +771,6 @@ function renderLogin() {
               <input id="password" name="password" type="password" autocomplete="current-password" ${loginBusy ? "disabled" : ""} required />
             </div>
             <button class="primary login-submit" type="submit" ${loginBusy ? "disabled" : ""}>${loginBusy ? `<span class="button-spinner"></span>正在登录` : t("login")}</button>
-            <div class="inline-actions">
-            </div>
           </div>
           <p class="error-text" id="login-error"></p>
         </form>
@@ -772,6 +781,7 @@ function renderLogin() {
 
 function renderView(user) {
   if (view === "team") return renderTeam(user);
+  if (view === "activity") return renderActivity(user);
   if (view === "member") return renderMemberPage(user);
   if (view === "matches") return renderMatches();
   if (view === "records") return renderRecords(user);
@@ -783,6 +793,64 @@ function renderView(user) {
   if (view === "network") return renderNetwork(user);
   return renderDashboard();
 }
+
+function renderActivity(user) {
+  return `
+    <section class="activity-workspace">
+      <iframe class="activity-frame" title="活动中心" src="/activity/show/?embed=1"></iframe>
+      ${isAdmin(user) ? `<a class="ghost activity-edit-link" href="/activity/edit/" target="_blank" rel="noopener">${navIcon("edit")}编辑</a>` : ""}
+    </section>
+  `;
+}
+
+window.addEventListener("message", (event) => {
+  const frame = app.querySelector(".activity-frame");
+  if (!frame || event.origin !== location.origin || event.source !== frame.contentWindow) return;
+  const { type, height } = event.data || {};
+  if (type === "ogdc-activity-height" && Number.isFinite(height) && height > 0) {
+    frame.style.height = `${Math.min(30000, Math.ceil(height))}px`;
+  }
+});
+
+function prepareReminders() {
+  const user = currentUser();
+  reminders = null;
+  if (!user) return;
+  const items = pendingReminders(data, user.identityCode, userTrainingRecords(user.identityCode));
+  if (Object.values(items).some((group) => group.length)) reminders = items;
+}
+
+function renderReminders() {
+  const row = (icon, target, label, title, id = "") => `
+    <button class="reminder-row" type="button" data-action="open-reminder" data-view="${target}" data-id="${escapeHtml(id)}">
+      ${navIcon(icon)}
+      <span><small>${label}</small><strong>${escapeHtml(title)}</strong></span>
+      ${navIcon("next")}
+    </button>`;
+  return `
+    <dialog class="reminder-dialog" aria-labelledby="reminder-title">
+      <div class="reminder-inner">
+        <header><h2 id="reminder-title">未尽事宜提醒</h2><button class="icon-button" type="button" data-action="dismiss-reminders" aria-label="关闭" autofocus>${navIcon("close")}</button></header>
+        <div class="reminder-list">
+          ${reminders.announcements.map((item) => row("announcements", "announcements", "未读公告", item.title, item.id)).join("")}
+          ${reminders.medals.map((item) => row("medals", "medals", "新授予勋章", item.text)).join("")}
+          ${reminders.training.length ? row("records", "records", "训练填报", `近 3 日新增 ${reminders.training.length} 条训练记录`) : ""}
+        </div>
+      </div>
+    </dialog>
+  `;
+}
+
+function dismissReminders() {
+  reminders = null;
+  app.querySelector(".reminder-dialog")?.remove();
+}
+
+document.addEventListener("cancel", (event) => {
+  if (!event.target.matches(".reminder-dialog")) return;
+  event.preventDefault();
+  dismissReminders();
+}, true);
 
 function noAccess() {
   return `<div class="panel"><div class="panel-body empty">${t("noAccess")}</div></div>`;
@@ -1162,7 +1230,7 @@ function summaryCard(label, value) {
 function renderMetricPanel(metric) {
   const label = metric.toUpperCase();
   return `
-    <div class="panel">
+    <div class="panel metric-panel">
       <div class="panel-head">
         <h3>${label}</h3>
         ${renderTabs(metric, [
@@ -2257,6 +2325,10 @@ document.addEventListener("submit", async (event) => {
 });
 
 document.addEventListener("click", async (event) => {
+  if (event.target.matches(".reminder-dialog")) {
+    dismissReminders();
+    return;
+  }
   const button = event.target.closest("[data-action]");
   if (!button) {
     if (tabs.colorMenuOpen && !event.target.closest(".color-style-picker")) {
@@ -2266,6 +2338,19 @@ document.addEventListener("click", async (event) => {
     return;
   }
   const action = button.dataset.action;
+  if (action === "dismiss-reminders") dismissReminders();
+  if (action === "open-reminder") {
+    const latestTraining = reminders?.training[0];
+    dismissReminders();
+    view = button.dataset.view;
+    if (view === "announcements") selectedAnnouncementId = button.dataset.id;
+    if (view === "medals") tabs.medalUser = session;
+    if (view === "records") {
+      tabs.trainingRecordPage = 1;
+      tabs.trainingSeason = latestTraining?.seasonId || getCurrentSeason()?.id || "";
+    }
+    render();
+  }
   if (action === "nav") {
     view = button.dataset.view;
     sidebarOpen = false;
@@ -2289,6 +2374,7 @@ document.addEventListener("click", async (event) => {
     localStorage.removeItem(SESSION_KEY);
     localStorage.removeItem(TOKEN_KEY);
     selectedAnnouncementId = "";
+    reminders = null;
     render();
   }
   if (action === "toggle-color-menu") {
@@ -2516,6 +2602,7 @@ async function handleLogin(form) {
   tabs.teamUser = session;
   localStorage.setItem(SESSION_KEY, session);
   localStorage.setItem(TOKEN_KEY, authToken);
+  prepareReminders();
   render();
 }
 
@@ -3359,6 +3446,7 @@ function resetLocalData() {
 async function boot() {
   await loadCloudData();
   booting = false;
+  prepareReminders();
   render();
 }
 

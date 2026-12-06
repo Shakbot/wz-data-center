@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>活动中心 · OGDC</title>
+  <link rel="icon" href="/assets/ogdc-icon.png">
+  <link rel="stylesheet" href="/styles.css?v=13.0">
+  <link rel="stylesheet" href="/design.css?v=13.0">
+  <link rel="stylesheet" href="/activity/activity.css?v=13.0">
+</head>
+<body class="activity-page">
+  <main class="activity-shell" id="activity-show" aria-busy="true">
+    <section id="activity-content" aria-live="polite"><p>正在加载活动</p></section>
+    <section class="activity-archive" aria-labelledby="activity-archive-title" hidden>
+      <h2 id="activity-archive-title">活动列表</h2>
+      <div id="activity-list" class="activity-list"></div>
+    </section>
+  </main>
+  <script type="module" src="/activity/show.mjs?v=13.0"></script>
+</body>
+</html>
