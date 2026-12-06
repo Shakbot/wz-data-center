@@ -99,8 +99,12 @@ function hasOnlyOwnAnnouncementReadChanges(previousItems = [], nextItems = [], i
 function hasOnlyOwnMedalOrderChanges(previousItems = [], nextItems = [], identityCode = "") {
   if (!Array.isArray(previousItems) || !Array.isArray(nextItems) || previousItems.length !== nextItems.length) return false;
   const previousById = new Map(previousItems.map((item) => [String(item.id || ""), item]));
+  const seenIds = new Set();
   for (const next of nextItems) {
-    const previous = previousById.get(String(next?.id || ""));
+    const id = String(next?.id || "");
+    const previous = previousById.get(id);
+    if (seenIds.has(id)) return false;
+    seenIds.add(id);
     if (!previous) return false;
     if (previous.userIdentityCode !== identityCode) {
       if (!sameValue(previous, next)) return false;

@@ -1,5 +1,5 @@
-import { activityDay, activityStatus, orderActivities } from "./model.mjs?v=13.0";
-import { activityApi, applyActivityTheme, dateRange, element, labels, renderActivityArticle } from "./ui.mjs?v=13.0";
+import { activityDay, activityStatus, orderActivities } from "./model.mjs?v=13.1";
+import { activityApi, applyActivityTheme, dateRange, element, labels, renderActivityArticle } from "./ui.mjs?v=13.1";
 
 applyActivityTheme();
 const shell = document.querySelector("#activity-show");

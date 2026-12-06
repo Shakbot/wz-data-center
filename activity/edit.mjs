@@ -1,5 +1,5 @@
-import { activityDay, activityStatus, orderActivities, validateActivity } from "./model.mjs?v=13.0";
-import { activityApi, applyActivityTheme, dateRange, element, labels, renderActivityArticle } from "./ui.mjs?v=13.0";
+import { ACTIVITY_IMAGE_TYPES, MAX_ACTIVITY_IMAGE_BYTES, activityDay, activityStatus, orderActivities, validateActivity } from "./model.mjs?v=13.1";
+import { activityApi, applyActivityTheme, dateRange, element, labels, renderActivityArticle } from "./ui.mjs?v=13.1";
 
 const editor = document.querySelector("#activity-editor");
 const form = document.querySelector("#activity-form");
@@ -86,14 +86,15 @@ function formatText(buttonLabel, glyph, control, block, marker) {
 function imageUpload(block) {
   const upload = element("input");
   upload.type = "file";
-  upload.accept = "image/png,image/jpeg,image/gif,image/webp,image/avif";
-  upload.addEventListener("change", async () => {
+  upload.accept = ACTIVITY_IMAGE_TYPES.join(",");
+  upload.addEventListener("change", () => {
     const file = upload.files[0];
     if (!file) return;
-    if (file.size > 350000 || !upload.accept.split(",").includes(file.type)) {
-      status("请选择小于 350 KB 的 PNG、JPEG、GIF、WebP 或 AVIF 图片", true);
+    if (file.size > MAX_ACTIVITY_IMAGE_BYTES || !ACTIVITY_IMAGE_TYPES.includes(file.type)) {
+      status("请选择不超过 4 MB 的 PNG、JPEG、GIF、WebP 或 AVIF 图片", true);
       return;
     }
+    setBusy(true);
     const reader = new FileReader();
     reader.onload = () => {
       if (!blocks.includes(block)) return;
@@ -102,9 +103,10 @@ function imageUpload(block) {
       renderBlocks();
     };
     reader.onerror = () => status("无法读取图片", true);
+    reader.onloadend = () => setBusy(false);
     reader.readAsDataURL(file);
   });
-  return labeledInput("上传图片", upload);
+  return labeledInput("上传图片（单张最多 4 MB）", upload);
 }
 
 function renderBlocks() {

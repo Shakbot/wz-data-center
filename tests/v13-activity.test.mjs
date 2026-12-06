@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { activityDay, activityStatus, orderActivities, validateActivity } from "../activity/model.mjs";
+import { MAX_ACTIVITY_IMAGE_BYTES, activityDay, activityStatus, orderActivities, validateActivity } from "../activity/model.mjs";
 import { onRequest } from "../functions/api/activities.js";
 import { ensureSchema, writeState } from "../functions/api/_utils.js";
 import { pendingReminders } from "../reminders.mjs";
@@ -54,9 +54,21 @@ function memoryDatabase() {
           first: () => statement.get(...args) || null,
           all: () => ({ results: statement.all(...args) }),
           run: () => ({ meta: { changes: statement.run(...args).changes } }),
+          execute: () => /RETURNING/i.test(query) ? { results: statement.all(...args) } : { meta: { changes: statement.run(...args).changes } },
         };
       }
       return wrap();
+    },
+    async batch(statements) {
+      sqlite.exec("BEGIN");
+      try {
+        const result = statements.map((statement) => statement.execute());
+        sqlite.exec("COMMIT");
+        return result;
+      } catch (error) {
+        sqlite.exec("ROLLBACK");
+        throw error;
+      }
     },
   };
 }
@@ -102,4 +114,25 @@ test("activity API checks permissions and revisions and keeps published content 
   assert.equal((await call(`?id=${id}`, "owner-token", "DELETE", { revision: 2 })).status, 409);
   assert.equal((await call(`?id=${id}`, "owner-token", "DELETE", { revision: 3 })).status, 200);
   assert.deepEqual((await (await call("", "member-token")).json()).activities, []);
+  const image = (size) => `data:image/png;base64,${Buffer.alloc(size).toString("base64")}`;
+  const withImage = {
+    ...activity, blocks: [{ type: "image", value: image(MAX_ACTIVITY_IMAGE_BYTES), caption: "活动图片" }],
+  };
+  assert.throws(() => validateActivity({ ...activity, blocks: [{ type: "image", value: image(MAX_ACTIVITY_IMAGE_BYTES + 1) }] }), /4 MB/);
+  const large = await call("", "owner-token", "POST", { action: "publish", activity: withImage });
+  assert.equal(large.status, 201);
+  const largeId = (await large.json()).activity.id;
+  const chunks = () => db.prepare("SELECT payload FROM activity_content_chunks WHERE activity_id = ?").bind(largeId).all().results;
+  const stored = chunks();
+  assert.ok(stored.length > 1);
+  assert.ok(stored.every(({ payload }) => Buffer.byteLength(payload) < 2000000));
+  const stale = await call(`?id=${largeId}`, "owner-token", "POST", { action: "draft", activity: withImage, revision: 99 });
+  assert.equal(stale.status, 409);
+  assert.equal(chunks().length, stored.length);
+  const savedDraft = await call(`?id=${largeId}`, "owner-token", "POST", { action: "draft", activity, revision: 1 });
+  assert.equal(savedDraft.status, 200);
+  const live = await call(`?id=${largeId}`, "member-token");
+  assert.deepEqual((await live.json()).activity.blocks, withImage.blocks);
+  assert.equal((await call(`?id=${largeId}`, "owner-token", "DELETE", { revision: 2 })).status, 200);
+  assert.deepEqual(chunks(), []);
 });

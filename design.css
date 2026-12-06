@@ -61,13 +61,13 @@ body {
   grid-template-columns: minmax(0, 1fr) minmax(320px, 440px);
 }
 
-.login-visual { position: static; border: 0; padding: 48px; }
-.login-bg-image { z-index: -2; opacity: 1; transform: none; }
+.login-visual { position: relative; isolation: isolate; border: 0; padding: 48px; background: #101114; }
+.login-bg-image { z-index: -2; opacity: 1; transform: none; object-fit: contain; object-position: center; }
 .login-visual::after {
   inset: 0;
   height: auto;
   z-index: -1;
-  background: linear-gradient(0deg, rgba(13, 14, 17, .96), rgba(13, 14, 17, .1) 75%);
+  background: linear-gradient(0deg, rgba(13, 14, 17, .98), rgba(13, 14, 17, .02) 33%);
 }
 .login-copy .eyebrow {
   background: none;
@@ -232,6 +232,7 @@ tbody tr:hover { background: rgba(255, 255, 255, .045); }
   .topbar h2 { font-size: 24px; }
   .login-page { grid-template-columns: 1fr; grid-template-rows: auto 1fr; align-items: start; }
   .login-visual { min-height: 32vh; padding: 24px 16px; }
+  .login-bg-image { object-fit: cover; object-position: center 48%; }
   .login-copy h1 { font-size: 28px; }
   .login-panel { padding: 16px; border: 0; }
   .login-box { max-width: 440px; margin-inline: auto; }

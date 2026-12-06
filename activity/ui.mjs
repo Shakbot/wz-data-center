@@ -1,4 +1,4 @@
-import { mediaUrl } from "./model.mjs?v=13.0";
+import { mediaUrl } from "./model.mjs?v=13.1";
 
 export const labels = { current: "进行中", upcoming: "未开始", past: "已结束" };
 

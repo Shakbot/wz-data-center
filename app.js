@@ -1,10 +1,11 @@
-import { pendingReminders } from "./reminders.mjs?v=13.0";
+import { pendingReminders } from "./reminders.mjs?v=13.1";
+import { MEDAL_LEVELS, orderedMedals, reorderMedals } from "./medal-order.mjs?v=13.1";
 
 const STORE_KEY = "og-esports-club-v2";
 const SESSION_KEY = "og-esports-session-v2";
 const TOKEN_KEY = "og-esports-token-v2";
 const PREF_KEY = "og-esports-preferences-v2";
-const APP_VERSION = "13.0";
+const APP_VERSION = "13.1";
 const MATCHES_PER_PAGE = 10;
 const TRAINING_RECORDS_PER_PAGE = 10;
 
@@ -54,7 +55,7 @@ const INITIAL_DATA = {
 const TEXT = {
   zh: {
     appName: "OG电子竞技数据服务中心",
-    loginSubtitle: "V13.0\u00a0 ©OJiPC Gaming",
+    loginSubtitle: "V13.1\u00a0 ©OJiPC Gaming",
     login: "登录数据中心",
     identityCode: "统一身份识别码",
     password: "密码",
@@ -116,7 +117,7 @@ const TEXT = {
   },
   en: {
     appName: "OG Esports Data Center",
-    loginSubtitle: "V13.0\u00a0 ©OJiPC Gaming",
+    loginSubtitle: "V13.1\u00a0 ©OJiPC Gaming",
     login: "Sign In",
     identityCode: "Identity Code",
     password: "Password",
@@ -187,6 +188,8 @@ let booting = true;
 let syncStatus = "";
 let selectedMatchId = "";
 let selectedAnnouncementId = "";
+let medalDialogOpen = false;
+let medalMotionPaused = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let reminders = null;
 let selectedMatchScope = "full";
 let selectedMatchIds = new Set();
@@ -217,8 +220,7 @@ const tabs = {
   rws: "history",
   adr: "history",
   manageUser: session || "00",
-  medalUser: session || "00",
-  medalAnnouncementUser: session || "00",
+  medalUser: session || "",
   teamUser: session || "00",
   matchMember: "",
   matchPage: 1,
@@ -229,7 +231,6 @@ const tabs = {
   manualRecordOpen: false,
   dashboardCoreOnly: false,
   seasonSettingsOpen: false,
-  fiveEAdminOpen: false,
   colorMenuOpen: false,
   radarScope: "history",
   radarSeason: "",
@@ -313,7 +314,7 @@ function normalizeData(next) {
       item.pinned = item.id === pinnedAnnouncements[0].id;
     });
   }
-  next.medals = (next.medals || []).map((item, index) => ({ order: index + 1, memberOrder: index + 1, ...item }));
+  next.medals = next.medals || [];
   next.medalAnnouncements = Array.isArray(next.medalAnnouncements) ? next.medalAnnouncements : [];
   for (const user of next.users) {
     user.fiveEAliases = Array.isArray(user.fiveEAliases)
@@ -568,7 +569,7 @@ function unreadAnnouncements(user = currentUser()) {
 
 function avatarMarkup(user, sizeClass = "") {
   const label = escapeHtml((user.gameId || user.identityCode).slice(0, 2).toUpperCase());
-  const image = user.avatar ? `<img src="${user.avatar}" alt="${escapeHtml(user.gameId)}" />` : label;
+  const image = user.avatar ? `<img src="${escapeHtml(user.avatar)}" alt="${escapeHtml(user.gameId)}" />` : label;
   return `<div class="avatar ${sizeClass}">${image}</div>`;
 }
 
@@ -588,6 +589,7 @@ function parse5eProfile(value) {
 }
 
 function render() {
+  const medalScroll = app.querySelector(".medal-vault-body")?.scrollTop || 0;
   if (booting) {
     document.body.dataset.theme = "dark";
     document.body.dataset.colorTheme = "orange";
@@ -626,7 +628,7 @@ function render() {
               <span>${escapeHtml(user.role)}</span>
               <span>${t("code")} ${escapeHtml(user.identityCode)}</span>
             </div>
-            <div class="sidebar-medals">${renderMemberMedals(user.identityCode, false, 1)}</div>
+            <div class="sidebar-medals">${renderMemberMedals(user.identityCode, 1)}</div>
           </div>
         </div>
         <nav class="nav">
@@ -669,10 +671,16 @@ function render() {
     </div>
     ${selectedMatchId ? renderMatchDetail(selectedMatchId) : ""}
     ${selectedAnnouncementId ? renderAnnouncementDetail(selectedAnnouncementId, user) : ""}
+    ${view === "medals" && medalDialogOpen ? renderMedalVault(user) : ""}
     ${reminders ? renderReminders() : ""}
     ${renderBusyOverlay()}
   `;
   if (reminders) app.querySelector(".reminder-dialog").showModal();
+  const vault = app.querySelector(".medal-vault");
+  if (vault) {
+    vault.showModal();
+    vault.querySelector(".medal-vault-body").scrollTop = medalScroll;
+  }
 }
 
 function navButton(id, icon, label, enabled = true, badge = 0) {
@@ -704,6 +712,11 @@ function navIcon(icon) {
     next: '<path d="m9 6 6 6-6 6"/>',
     edit: '<path d="m14 6 4 4M4 20l4-.8L20 7l-4-4L4.8 15.2 4 20Z"/>',
     close: '<path d="m6 6 12 12M18 6 6 18"/>',
+    play: '<path d="m8 5 12 7-12 7V5Z"/>',
+    pause: '<path d="M9 5v14M15 5v14"/>',
+    up: '<path d="m6 12 6-6 6 6M12 6v12"/>',
+    down: '<path d="m6 12 6 6 6-6m-6 6V6"/>',
+    trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/>',
   };
   return `<svg class="nav-svg" viewBox="0 0 24 24" aria-hidden="true">${paths[icon] || paths.dashboard}</svg>`;
 }
@@ -876,7 +889,6 @@ function renderMatches() {
     : `<div class="empty">${selectedMember ? `暂无包含 ${escapeHtml(selectedMember.gameId)} 的对局记录。` : "暂无对局记录。请先给成员填写 5E 个人主页链接，然后点击一键同步。"}</div>`;
   return `
     <div class="section">
-      ${renderTrainingDefinition(admin)}
       <div class="panel">
         <div class="panel-head">
           <h3>对局记录</h3>
@@ -1401,7 +1413,7 @@ function renderTeamCard(member, selectedCode) {
       <span class="identity">${escapeHtml(member.gameId)}</span>
       <span class="meta">${escapeHtml(member.name)} · ${escapeHtml(member.role)} · ${escapeHtml(member.identityCode)}</span>
       <span class="mini-stat">Rating ${stats.rating.toFixed(2)} · ADR ${stats.adr.toFixed(1)} · ${stats.count} 场</span>
-      <span class="sidebar-medals">${renderMemberMedals(member.identityCode, false, 1)}</span>
+      <span class="sidebar-medals">${renderMemberMedals(member.identityCode, 1)}</span>
     </button>
   `;
 }
@@ -1419,7 +1431,7 @@ function renderMemberHome(member, viewer) {
           <div>
             <h3>${t("memberHome")} · ${escapeHtml(member.gameId)}</h3>
             <div class="meta">${escapeHtml(member.name)} · ${escapeHtml(member.role)} · ${t("code")} ${escapeHtml(member.identityCode)}</div>
-            <div class="sidebar-medals">${renderMemberMedals(member.identityCode, false, 1)}</div>
+            <div class="sidebar-medals">${renderMemberMedals(member.identityCode, 1)}</div>
           </div>
         </div>
       </div>
@@ -1724,6 +1736,7 @@ function renderRecords(user) {
           ${visibleRecords.length ? renderTrainingPagination(tabs.trainingRecordPage, totalPages) : ""}
         </div>
       </div>
+      ${renderTrainingDefinition(admin)}
     </div>
   `;
 }
@@ -1960,15 +1973,13 @@ function renderUsers(user) {
   return `
     <div class="section">
       ${admin ? renderMemberPicker("manageUser", selectedCode) : ""}
-      ${admin ? renderRegisterModule() : ""}
-      ${admin ? renderFiveEAdminPanel() : ""}
       <div class="panel">
         <div class="panel-head"><h3>${t("profile")}</h3><span class="chip">${t("code")} ${escapeHtml(member.identityCode)}</span></div>
         <div class="panel-body">
           <form class="form-grid" data-form="profile" data-code="${member.identityCode}">
             <div class="user-card wide">
               ${avatarMarkup(member)}
-              <div><span class="identity">${escapeHtml(member.gameId)}</span><div class="meta">${escapeHtml(member.name)} · ${escapeHtml(member.role)}</div>${renderMemberMedals(member.identityCode, false, 1)}</div>
+              <div><span class="identity">${escapeHtml(member.gameId)}</span><div class="meta">${escapeHtml(member.name)} · ${escapeHtml(member.role)}</div>${renderMemberMedals(member.identityCode, 1)}</div>
             </div>
             <div class="grid two">
               <div class="field"><label>上传头像</label><input name="avatar" type="file" accept="image/*" /></div>
@@ -1976,6 +1987,7 @@ function renderUsers(user) {
               <div class="field"><label>${t("name")}</label><input name="name" value="${escapeHtml(member.name)}" ${admin ? "" : "disabled"} /></div>
               <div class="field"><label>ID</label><input name="gameId" value="${escapeHtml(member.gameId)}" ${admin ? "" : "disabled"} /></div>
               <div class="field"><label>5E 个人主页链接</label><input name="fiveEProfileUrl" value="${escapeHtml(member.fiveEProfileUrl || member.fiveEDomain || "")}" placeholder="粘贴 5E 分享主页完整链接" /></div>
+              <div class="field"><label>5E 昵称别名</label><input name="fiveEAliases" value="${escapeHtml((member.fiveEAliases || []).join(", "))}" placeholder="多个别名以逗号分隔" /></div>
               <div class="field"><label>${t("role")}</label>${admin ? roleSelect(member.role) : `<input value="${escapeHtml(member.role)}" disabled />`}</div>
               <div class="field"><label>${t("identityCode")}</label><input value="${escapeHtml(member.identityCode)}" disabled /></div>
             </div>
@@ -1983,6 +1995,7 @@ function renderUsers(user) {
           </form>
         </div>
       </div>
+      ${admin ? renderRegisterModule() : ""}
     </div>
   `;
 }
@@ -1996,61 +2009,14 @@ function renderRegisterModule() {
   `;
 }
 
-function renderFiveEAdminPanel() {
-  const rows = data.users
-    .map((member) => {
-      const value = member.fiveEProfileUrl || member.fiveEDomain || "";
-      const profile = parse5eProfile(value);
-      const aliases = Array.isArray(member.fiveEAliases) ? member.fiveEAliases.join(", ") : (member.fiveEAliases || "");
-      return `
-        <tr>
-          <td>
-            <strong>${escapeHtml(member.gameId)}</strong><br>
-            <span class="date-line">${escapeHtml(member.name)} · ${escapeHtml(member.role)} · ${escapeHtml(member.identityCode)}</span>
-          </td>
-          <td>
-            <form class="fivee-admin-form" data-form="fivee-link" data-code="${escapeHtml(member.identityCode)}">
-              <input name="fiveEProfileUrl" value="${escapeHtml(value)}" placeholder="粘贴 5E 个人主页完整链接" />
-              <input name="fiveEAliases" value="${escapeHtml(aliases)}" placeholder="5E 昵称别名，多个用逗号分隔" />
-              <button class="ghost" type="submit">${t("save")}</button>
-            </form>
-          </td>
-          <td>${profile.domain ? `<span class="mini-badge">${escapeHtml(profile.domain)}</span>` : `<span class="date-line">未绑定</span>`}</td>
-          <td>${member.fiveELastSyncAt ? `<span class="date-line">${formatDateTime(member.fiveELastSyncAt)}</span>` : `<span class="date-line">未同步</span>`}</td>
-        </tr>
-      `;
-    })
-    .join("");
-  return `
-    <div class="panel">
-      <div class="panel-head">
-        <div>
-          <h3>5E 链接后台</h3>
-          <div class="date-line">管理员可统一维护所有成员的 5E 个人主页链接，对局记录同步会自动读取这里的链接。</div>
-        </div>
-        <div class="inline-actions">
-          <span class="chip">${data.users.length} 名成员</span>
-          <button class="ghost" data-action="toggle-fivee-admin" type="button">${tabs.fiveEAdminOpen ? "收起" : "展开"}</button>
-        </div>
-      </div>
-      ${tabs.fiveEAdminOpen ? `<div class="panel-body table-wrap">
-        <table>
-          <thead><tr><th>成员</th><th>5E 主页 / 昵称别名</th><th>Domain</th><th>最近同步</th></tr></thead>
-          <tbody>${rows}</tbody>
-        </table>
-      </div>` : ""}
-    </div>
-  `;
-}
-
 function renderMemberPicker(tabKey, selectedCode) {
   return `
     <div class="panel">
       <div class="panel-body">
         <div class="field">
-          <label>选择成员</label>
-          <select data-action="pick-member" data-tab-key="${tabKey}">
-            ${data.users.map((member) => `<option value="${member.identityCode}" ${member.identityCode === selectedCode ? "selected" : ""}>${escapeHtml(member.gameId)} · ${escapeHtml(member.name)} · ${escapeHtml(member.role)} · ${escapeHtml(member.identityCode)}</option>`).join("")}
+          <label for="picker-${tabKey}">选择成员</label>
+          <select id="picker-${tabKey}" data-action="pick-member" data-tab-key="${tabKey}">
+            ${data.users.map((member) => `<option value="${escapeHtml(member.identityCode)}" ${member.identityCode === selectedCode ? "selected" : ""}>${escapeHtml(member.gameId)} · ${escapeHtml(member.name)} · ${escapeHtml(member.role)} · ${escapeHtml(member.identityCode)}</option>`).join("")}
           </select>
         </div>
       </div>
@@ -2060,22 +2026,35 @@ function renderMemberPicker(tabKey, selectedCode) {
 
 function renderMedals(user) {
   const admin = isAdmin(user);
-  const selectedCode = admin ? tabs.medalUser : user.identityCode;
-  const member = userByCode(selectedCode) || user;
+  const member = userByCode(tabs.medalUser) || user;
+  const medals = orderedMedals(data.medals, member.identityCode);
   return `
-    <div class="section">
-      ${renderMedalAnnouncements(admin)}
-      ${admin ? renderMemberPicker("medalUser", selectedCode) : ""}
-      <div class="panel">
-        <div class="panel-head"><h3>${escapeHtml(member.gameId)} · ${t("medals")}</h3><span class="chip">${escapeHtml(member.name)} · ${escapeHtml(member.role)}</span></div>
-        <div class="panel-body">${renderMemberMedals(member.identityCode, admin, 100)}</div>
-      </div>
+    <div class="section medal-page">
+      ${renderMemberPicker("medalUser", member.identityCode)}
+      <section class="medal-display" aria-label="${escapeHtml(member.gameId)} · 勋章">
+        <div class="medal-display-head">
+          <div><h3>${escapeHtml(member.gameId)}</h3><p>${escapeHtml(member.name)} · ${escapeHtml(member.role)}</p></div>
+          <button class="icon-button medal-motion" data-action="toggle-medal-motion" type="button"
+            aria-label="${medalMotionPaused ? "播放勋章旋转" : "暂停勋章旋转"}" title="${medalMotionPaused ? "播放勋章旋转" : "暂停勋章旋转"}">
+            ${navIcon(medalMotionPaused ? "play" : "pause")}
+          </button>
+        </div>
+        <div class="medal-orbits ${medalMotionPaused ? "is-paused" : ""}">
+          ${MEDAL_LEVELS.map((level) => renderMedalOrbit(level, medals.filter((medal) => medal.level === level.id))).join("")}
+          <button class="medal-center" data-action="open-medal-vault" type="button" aria-label="查看 ${escapeHtml(member.gameId)} 的全部勋章">
+            ${avatarMarkup(member)}
+          </button>
+        </div>
+        <div class="medal-legend">
+          ${MEDAL_LEVELS.map((level) => `<span class="${level.id}"><i aria-hidden="true"></i>${level.label} <b>${medals.filter((medal) => medal.level === level.id).length}</b></span>`).join("")}
+        </div>
+      </section>
       ${
         admin
           ? `<div class="panel">
               <div class="panel-head"><h3>${t("grantMedal")}</h3></div>
               <div class="panel-body">
-                <form class="form-grid" data-form="medal" data-code="${member.identityCode}">
+                <form class="form-grid" data-form="medal" data-code="${escapeHtml(member.identityCode)}">
                   <div class="grid two">
                     <div class="field"><label>勋章文字</label><input name="text" required /></div>
                     <div class="field">
@@ -2097,6 +2076,74 @@ function renderMedals(user) {
   `;
 }
 
+function renderMedalOrbit(level, medals) {
+  const visible = medals.slice(0, level.limit);
+  return `
+    <div class="medal-orbit ${level.id}" style="--orbit-diameter:${2 * level.radius}%;--orbit-period:${level.seconds}s">
+      <div class="medal-orbit-line"></div>
+      <div class="medal-orbit-track">
+        ${visible.map((medal, index) => {
+          const rad = (index / visible.length - .25) * Math.PI * 2;
+          const x = 50 + 50 * Math.cos(rad);
+          const y = 50 + 50 * Math.sin(rad);
+          return `<button class="orbit-anchor" data-action="open-medal-vault" type="button"
+            style="--orbit-x:${x.toFixed(4)}%;--orbit-y:${y.toFixed(4)}%" title="${escapeHtml(medal.text)}" aria-label="${level.label}：${escapeHtml(medal.text)}">
+            <span class="orbit-face"><span class="medal-inscription">${escapeHtml(medal.text)}</span></span>
+          </button>`;
+        }).join("")}
+      </div>
+    </div>
+  `;
+}
+
+function renderMedalVault(user) {
+  const member = userByCode(tabs.medalUser) || user;
+  const admin = isAdmin(user);
+  const canReorder = admin || member.identityCode === user.identityCode;
+  const medals = orderedMedals(data.medals, member.identityCode);
+  return `
+    <dialog class="medal-vault" aria-labelledby="medal-vault-title">
+      <div class="medal-vault-inner">
+        <header><h2 id="medal-vault-title">${escapeHtml(member.gameId)} · 全部勋章</h2>
+          <button class="icon-button" data-action="close-medal-vault" type="button" aria-label="关闭" autofocus>${navIcon("close")}</button>
+        </header>
+        <div class="medal-vault-body" aria-busy="${savingData}">
+          ${syncStatus ? `<p class="date-line" role="status">${escapeHtml(syncStatus)}</p>` : ""}
+          ${MEDAL_LEVELS.map((level) => {
+            const items = medals.filter((medal) => medal.level === level.id);
+            return `<section class="vault-group"><h3>${level.label} <span>${items.length}</span></h3>
+              ${items.length ? `<ol>${items.map((medal, index) => renderVaultRow(medal, items, index, canReorder && !savingData, admin)).join("")}</ol>` : `<p class="date-line">暂无</p>`}
+            </section>`;
+          }).join("")}
+        </div>
+      </div>
+    </dialog>`;
+}
+
+function renderVaultRow(medal, items, index, canReorder, admin) {
+  const id = escapeHtml(medal.id);
+  const title = escapeHtml(medal.text);
+  const move = (target, icon, label) => `<button class="icon-button" type="button" data-action="move-medal" data-id="${id}"
+    data-target="${escapeHtml(target?.id || "")}" aria-label="${label} ${title}" title="${label}" ${target ? "" : "disabled"}>${navIcon(icon)}</button>`;
+  return `<li class="vault-row ${medal.level}" ${canReorder ? `draggable="true" data-drag-medal="${id}"` : ""}>
+    <span class="vault-order" ${canReorder ? 'data-medal-drag-handle' : ""}>${String(index + 1).padStart(2, "0")}</span>
+    <span class="vault-medal-name">${title}</span>
+    <span class="vault-actions">
+      ${canReorder ? move(items[index - 1], "up", "上移") + move(items[index + 1], "down", "下移") : ""}
+      ${admin ? `<button class="icon-button vault-delete" type="button" data-action="delete-medal" data-id="${id}"
+        aria-label="删除 ${title}" title="删除" ${savingData ? "disabled" : ""}>${navIcon("trash")}</button>` : ""}
+    </span>
+  </li>`;
+}
+
+function closeMedalVault() {
+  medalDialogOpen = false;
+  const dialog = app.querySelector(".medal-vault");
+  dialog?.close();
+  dialog?.remove();
+  app.querySelector(".medal-center")?.focus();
+}
+
 function renderMedalLevelOption(level, label, checked = false) {
   return `
     <label class="medal-level-option ${level}" title="${label}">
@@ -2106,89 +2153,10 @@ function renderMedalLevelOption(level, label, checked = false) {
   `;
 }
 
-function renderMedalAnnouncements(admin) {
-  const preferredCode = userByCode(tabs.medalAnnouncementUser)?.identityCode || data.users[0]?.identityCode || "";
-  const recipientMedals = data.medals.filter((medal) => medal.userIdentityCode === preferredCode);
-  const items = (data.medalAnnouncements || [])
-    .slice()
-    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
-    .map((item) => {
-      const recipient = userByCode(item.userIdentityCode);
-      const author = userByCode(item.createdBy);
-      const medal = data.medals.find((candidate) => candidate.id === item.medalId);
-      const medalText = item.medalText || medal?.text || "已授予勋章";
-      const medalLevel = item.medalLevel || medal?.level || "gold";
-      return `
-        <article class="medal-announcement">
-          <div class="medal-announcement-main">
-            ${recipient ? avatarMarkup(recipient, "small") : ""}
-            <div>
-              <div class="medal-announcement-title">
-                <strong>${escapeHtml(recipient?.gameId || item.userIdentityCode)}</strong>
-                <span class="medal ${escapeHtml(medalLevel)}">${escapeHtml(medalText)}</span>
-              </div>
-              <p>${escapeHtml(item.body || "").replaceAll("\n", "<br>")}</p>
-              <div class="date-line">${formatDateTime(item.createdAt)} · ${escapeHtml(author?.gameId || item.createdBy || "")}</div>
-            </div>
-          </div>
-          ${admin ? `<button class="danger" data-action="delete-medal-announcement" data-id="${escapeHtml(item.id)}" type="button">${t("delete")}</button>` : ""}
-        </article>
-      `;
-    })
-    .join("");
-
-  const editor = admin ? `
-    <form class="form-grid medal-announcement-form" data-form="medal-announcement">
-      <div class="grid two">
-        <div class="field">
-          <label>接受勋章的用户</label>
-          <select name="userIdentityCode" data-action="pick-medal-announcement-user" required>
-            ${data.users.map((member) => `<option value="${escapeHtml(member.identityCode)}" ${member.identityCode === preferredCode ? "selected" : ""}>${escapeHtml(member.gameId)} · ${escapeHtml(member.name)}</option>`).join("")}
-          </select>
-        </div>
-        <div class="field">
-          <label>授予的勋章</label>
-          <select name="medalId" ${recipientMedals.length ? "required" : "disabled"}>
-            ${recipientMedals.length
-              ? recipientMedals.map((medal) => `<option value="${escapeHtml(medal.id)}">${escapeHtml(medal.text)}</option>`).join("")
-              : `<option value="">该用户暂无可选勋章</option>`}
-          </select>
-        </div>
-      </div>
-      <div class="field"><label>具体说明</label><textarea name="body" required></textarea></div>
-      <button class="primary" type="submit" ${recipientMedals.length ? "" : "disabled"}>发布勋章授予公告</button>
-    </form>
-  ` : "";
-
-  return `
-    <div class="panel medal-announcement-panel">
-      <div class="panel-head"><h3>勋章授予公告</h3><span class="chip">${(data.medalAnnouncements || []).length} 条</span></div>
-      <div class="panel-body">
-        ${editor}
-        <div class="medal-announcement-list">${items || `<div class="empty">暂无勋章授予公告。</div>`}</div>
-      </div>
-    </div>
-  `;
-}
-
-function renderMemberMedals(code, admin, limit) {
-  const viewer = currentUser();
-  const canReorder = admin || viewer?.identityCode === code;
-  const medals = data.medals
-    .filter((medal) => medal.userIdentityCode === code)
-    .sort((a, b) => Number(a.memberOrder ?? a.order ?? 9999) - Number(b.memberOrder ?? b.order ?? 9999) || String(a.createdAt || "").localeCompare(String(b.createdAt || "")))
-    .slice(0, limit);
+function renderMemberMedals(code, limit) {
+  const medals = orderedMedals(data.medals, code).slice(0, limit);
   if (!medals.length) return `<span class="chip medal-empty">${t("noMedal")}</span>`;
-  return `<div class="medal-list" data-medal-owner="${escapeHtml(code)}">${medals.map((medal) => renderMedal(medal, admin, canReorder)).join("")}</div>`;
-}
-
-function renderMedal(medal, admin, canReorder = false) {
-  return `
-    <span class="medal ${escapeHtml(medal.level)}" ${canReorder ? `draggable="true" data-drag-medal="${escapeHtml(medal.id)}"` : ""}>
-      ${escapeHtml(medal.text)}
-      ${admin ? `<button class="medal-delete" data-action="delete-medal" data-id="${medal.id}" title="${t("delete")}">×</button>` : ""}
-    </span>
-  `;
+  return `<div class="medal-list">${medals.map((medal) => `<span class="medal ${escapeHtml(medal.level)}">${escapeHtml(medal.text)}</span>`).join("")}</div>`;
 }
 
 function renderAnnouncements(user) {
@@ -2317,14 +2285,16 @@ document.addEventListener("submit", async (event) => {
   if (name === "season") await handleSeason(form);
   if (name === "register") await handleRegister(form);
   if (name === "profile") await handleProfile(form);
-  if (name === "fivee-link") await handleFiveELink(form);
   if (name === "medal") await handleMedal(form);
-  if (name === "medal-announcement") await handleMedalAnnouncement(form);
   if (name === "announcement") await handleAnnouncement(form);
   if (name === "network-link") await handleNetworkLink(form);
 });
 
 document.addEventListener("click", async (event) => {
+  if (event.target.matches(".medal-vault")) {
+    closeMedalVault();
+    return;
+  }
   if (event.target.matches(".reminder-dialog")) {
     dismissReminders();
     return;
@@ -2338,6 +2308,22 @@ document.addEventListener("click", async (event) => {
     return;
   }
   const action = button.dataset.action;
+  if (action === "open-medal-vault") {
+    const member = userByCode(tabs.medalUser) || currentUser();
+    tabs.medalUser = member.identityCode;
+    medalDialogOpen = true;
+    render();
+  }
+  if (action === "close-medal-vault") closeMedalVault();
+  if (action === "toggle-medal-motion") {
+    medalMotionPaused = !medalMotionPaused;
+    app.querySelector(".medal-orbits")?.classList.toggle("is-paused", medalMotionPaused);
+    const label = medalMotionPaused ? "播放勋章旋转" : "暂停勋章旋转";
+    button.setAttribute("aria-label", label);
+    button.title = label;
+    button.innerHTML = navIcon(medalMotionPaused ? "play" : "pause");
+  }
+  if (action === "move-medal") await reorderMedal(button.dataset.id, button.dataset.target);
   if (action === "dismiss-reminders") dismissReminders();
   if (action === "open-reminder") {
     const latestTraining = reminders?.training[0];
@@ -2352,6 +2338,7 @@ document.addEventListener("click", async (event) => {
     render();
   }
   if (action === "nav") {
+    medalDialogOpen = false;
     view = button.dataset.view;
     sidebarOpen = false;
     selectedMatchId = "";
@@ -2368,6 +2355,7 @@ document.addEventListener("click", async (event) => {
     render();
   }
   if (action === "logout") {
+    medalDialogOpen = false;
     api("/api/logout", { method: "POST" }).catch(() => {});
     session = "";
     authToken = "";
@@ -2434,10 +2422,6 @@ document.addEventListener("click", async (event) => {
     tabs.seasonSettingsOpen = !tabs.seasonSettingsOpen;
     render();
   }
-  if (action === "toggle-fivee-admin") {
-    tabs.fiveEAdminOpen = !tabs.fiveEAdminOpen;
-    render();
-  }
   if (action === "quick-promote-training") {
     const season = selectedTrainingSeason();
     if (season) await promoteTraining(null, season);
@@ -2495,7 +2479,6 @@ document.addEventListener("click", async (event) => {
   if (action === "save-season") await saveSeason(button.dataset.id);
   if (action === "delete-season") await deleteSeason(button.dataset.id);
   if (action === "delete-medal") deleteMedal(button.dataset.id);
-  if (action === "delete-medal-announcement") await deleteMedalAnnouncement(button.dataset.id);
   if (action === "delete-announcement") deleteAnnouncement(button.dataset.id);
   if (action === "pin-announcement") await pinAnnouncement(button.dataset.id);
   if (action === "delete-network-link") deleteNetworkLink(button.dataset.id);
@@ -2517,10 +2500,6 @@ document.addEventListener("change", (event) => {
   if (target.dataset.action === "pick-match-member") {
     tabs.matchMember = target.value;
     tabs.matchPage = 1;
-    render();
-  }
-  if (target.dataset.action === "pick-medal-announcement-user") {
-    tabs.medalAnnouncementUser = target.value;
     render();
   }
   if (target.dataset.action === "dashboard-core-only") {
@@ -2557,6 +2536,12 @@ document.addEventListener("dragstart", (event) => {
   event.dataTransfer.effectAllowed = "move";
 });
 
+document.addEventListener("cancel", (event) => {
+  if (!event.target.matches(".medal-vault")) return;
+  event.preventDefault();
+  closeMedalVault();
+}, true);
+
 document.addEventListener("dragover", (event) => {
   if (event.target.closest("[data-drag-medal]")) event.preventDefault();
 });
@@ -2568,6 +2553,36 @@ document.addEventListener("drop", (event) => {
   const sourceId = event.dataTransfer.getData("text/plain");
   reorderMedal(sourceId, target.dataset.dragMedal);
 });
+
+let touchMedalDrag = null;
+document.addEventListener("pointerdown", (event) => {
+  if (event.pointerType === "mouse") return;
+  const handle = event.target.closest("[data-medal-drag-handle]");
+  if (!handle) return;
+  const source = handle.closest("[data-drag-medal]");
+  handle.setPointerCapture(event.pointerId);
+  touchMedalDrag = { source, pointerId: event.pointerId, target: null };
+});
+
+document.addEventListener("pointermove", (event) => {
+  if (touchMedalDrag?.pointerId !== event.pointerId) return;
+  const { source, target } = touchMedalDrag;
+  target?.classList.remove("is-medal-drop-target");
+  const hovered = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-drag-medal]");
+  touchMedalDrag.target = hovered !== source && hovered?.closest("ol") === source.closest("ol") ? hovered : null;
+  touchMedalDrag.target?.classList.add("is-medal-drop-target");
+});
+
+function finishTouchMedalDrag(event) {
+  if (touchMedalDrag?.pointerId !== event.pointerId) return;
+  const { source, target } = touchMedalDrag;
+  touchMedalDrag = null;
+  target?.classList.remove("is-medal-drop-target");
+  if (event.type === "pointerup" && target) reorderMedal(source.dataset.dragMedal, target.dataset.dragMedal);
+}
+
+document.addEventListener("pointerup", finishTouchMedalDrag);
+document.addEventListener("pointercancel", finishTouchMedalDrag);
 
 window.addEventListener("beforeunload", (event) => {
   if (!savingData) return;
@@ -2598,7 +2613,6 @@ async function handleLogin(form) {
   loginBusy = false;
   tabs.manageUser = session;
   tabs.medalUser = session;
-  tabs.medalAnnouncementUser = session;
   tabs.teamUser = session;
   localStorage.setItem(SESSION_KEY, session);
   localStorage.setItem(TOKEN_KEY, authToken);
@@ -2776,7 +2790,6 @@ async function handleRegister(form) {
   view = "users";
   tabs.manageUser = identityCode;
   tabs.medalUser = identityCode;
-  tabs.medalAnnouncementUser = identityCode;
   tabs.teamUser = identityCode;
   render();
 }
@@ -2794,29 +2807,17 @@ async function handleProfile(form) {
     member.gameId = String(formData.get("gameId")).trim();
     member.role = String(formData.get("role"));
   }
-  member.fiveEProfileUrl = String(formData.get("fiveEProfileUrl") || "").trim();
+  const raw = String(formData.get("fiveEProfileUrl") || "").trim();
+  const profile = parse5eProfile(raw);
+  if (raw !== (member.fiveEProfileUrl || member.fiveEDomain || "")) {
+    member.fiveEProfileUrl = raw;
+    member.fiveEDomain = profile.domain;
+    member.fiveEUuid = profile.uuid;
+  }
+  member.fiveEAliases = String(formData.get("fiveEAliases") || "")
+    .split(/[,，\n]/).map((alias) => alias.trim()).filter(Boolean);
   const file = formData.get("avatar");
   if (file && file.size) member.avatar = await fileToDataUrl(file);
-  await saveData();
-  render();
-}
-
-async function handleFiveELink(form) {
-  const user = currentUser();
-  if (!isAdmin(user)) return alert("只有管理员可以维护全员 5E 链接。");
-  const member = userByCode(form.dataset.code);
-  if (!member) return alert("找不到该成员。");
-  const formData = new FormData(form);
-  const raw = String(formData.get("fiveEProfileUrl") || "").trim();
-  const aliases = String(formData.get("fiveEAliases") || "")
-    .split(/[,，\n]/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-  const profile = parse5eProfile(raw);
-  member.fiveEProfileUrl = raw;
-  member.fiveEDomain = profile.domain || raw;
-  member.fiveEAliases = aliases;
-  if (profile.uuid) member.fiveEUuid = profile.uuid;
   await saveData();
   render();
 }
@@ -3046,14 +3047,17 @@ function fileToDataUrl(file) {
 async function handleMedal(form) {
   if (!isAdmin()) return alert("只有拥有全体管理权限的用户可以授予勋章。");
   const formData = new FormData(form);
+  const text = String(formData.get("text") || "").trim();
+  const level = String(formData.get("level"));
+  if (!text || !userByCode(form.dataset.code) || !MEDAL_LEVELS.some((item) => item.id === level)) return;
   const ownerMedals = data.medals.filter((item) => item.userIdentityCode === form.dataset.code);
   data.medals.push({
     id: cryptoId(),
     userIdentityCode: form.dataset.code,
-    text: String(formData.get("text")).trim(),
-    level: String(formData.get("level")),
+    text,
+    level,
     order: data.medals.length + 1,
-    memberOrder: ownerMedals.length + 1,
+    memberOrder: Math.max(0, ...ownerMedals.map((medal) => Number(medal.memberOrder ?? medal.order) || 0)) + 1,
     createdAt: new Date().toISOString(),
     createdBy: currentUser().identityCode,
   });
@@ -3062,64 +3066,21 @@ async function handleMedal(form) {
 }
 
 function deleteMedal(id) {
-  if (!isAdmin()) return alert("只有拥有全体管理权限的用户可以删除勋章。");
+  if (!isAdmin() || savingData) return;
+  const medal = data.medals.find((item) => item.id === id);
+  if (!medal || !confirm(`删除「${medal.text}」？`)) return;
   data.medals = data.medals.filter((item) => item.id !== id);
   saveData();
   render();
 }
 
-async function handleMedalAnnouncement(form) {
-  if (!isAdmin()) return alert("只有拥有全体管理权限的用户可以发布勋章授予公告。");
-  const formData = new FormData(form);
-  const userIdentityCode = String(formData.get("userIdentityCode") || "");
-  const medalId = String(formData.get("medalId") || "");
-  const recipient = userByCode(userIdentityCode);
-  const medal = data.medals.find((item) => item.id === medalId && item.userIdentityCode === userIdentityCode);
-  if (!recipient || !medal) return alert("请选择该用户已经获得的勋章。");
-  data.medalAnnouncements.push({
-    id: cryptoId(),
-    userIdentityCode,
-    medalId,
-    medalText: medal.text,
-    medalLevel: medal.level,
-    body: String(formData.get("body") || "").trim(),
-    createdAt: new Date().toISOString(),
-    createdBy: currentUser().identityCode,
-  });
-  await saveData();
-  render();
-}
-
-async function deleteMedalAnnouncement(id) {
-  if (!isAdmin()) return alert("只有拥有全体管理权限的用户可以删除勋章授予公告。");
-  if (!confirm("确定删除这条勋章授予公告吗？")) return;
-  data.medalAnnouncements = data.medalAnnouncements.filter((item) => item.id !== id);
-  await saveData();
-  render();
-}
-
-function reorderMedal(sourceId, targetId) {
-  if (!sourceId || !targetId || sourceId === targetId) return;
-  const source = data.medals.find((item) => item.id === sourceId);
-  const target = data.medals.find((item) => item.id === targetId);
+async function reorderMedal(sourceId, targetId) {
+  if (savingData) return;
   const user = currentUser();
-  if (!source || !target || source.userIdentityCode !== target.userIdentityCode) return;
-  if (!isAdmin(user) && source.userIdentityCode !== user?.identityCode) return;
-  const owner = source.userIdentityCode;
-  const ordered = data.medals
-    .filter((item) => item.userIdentityCode === owner)
-    .sort((a, b) => Number(a.memberOrder ?? a.order ?? 9999) - Number(b.memberOrder ?? b.order ?? 9999));
-  const sourceIndex = ordered.findIndex((item) => item.id === sourceId);
-  const targetIndex = ordered.findIndex((item) => item.id === targetId);
-  if (sourceIndex < 0 || targetIndex < 0) return;
-  const [moved] = ordered.splice(sourceIndex, 1);
-  ordered.splice(targetIndex, 0, moved);
-  ordered.forEach((medal, index) => {
-    medal.memberOrder = index + 1;
-    medal.order = index + 1;
-  });
-  saveData();
-  render();
+  if (!user || !reorderMedals(data.medals, sourceId, targetId, user.identityCode, isAdmin(user))) return;
+  await saveData();
+  const row = app.querySelector(`[data-drag-medal="${CSS.escape(sourceId)}"]`);
+  row?.querySelector("[data-action='move-medal']:not(:disabled)")?.focus();
 }
 
 async function handleAnnouncement(form) {
@@ -3245,16 +3206,6 @@ function exportPlatformData() {
         ...data.medals.map((medal) => {
           const user = userByCode(medal.userIdentityCode) || {};
           return [medal.id, medal.userIdentityCode, user.gameId || "", medal.text, medal.level, medal.order || "", medal.memberOrder || "", medal.createdBy || "", medal.createdAt || ""];
-        }),
-      ],
-    },
-    {
-      name: "MedalAnnouncements",
-      rows: [
-        ["公告ID", "接受用户识别码", "接受用户ID", "勋章ID", "勋章文字", "等级", "说明", "发布人", "发布时间"],
-        ...(data.medalAnnouncements || []).map((item) => {
-          const user = userByCode(item.userIdentityCode) || {};
-          return [item.id, item.userIdentityCode, user.gameId || "", item.medalId, item.medalText || "", item.medalLevel || "", item.body || "", item.createdBy || "", item.createdAt || ""];
         }),
       ],
     },

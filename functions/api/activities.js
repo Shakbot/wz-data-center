@@ -1,16 +1,13 @@
 import { isAdmin, json, readState, userFromRequest } from "./_utils.js";
 import { activityDay, validateActivity } from "../../activity/model.mjs";
+import {
+  ensureActivityContent, MAX_ACTIVITY_REQUEST_BYTES, prepareActivityContent, readActivityContent, removeUnusedActivityContent,
+} from "./_activity-content.js";
 
 async function requireAdmin(session, db) {
   const state = await readState(db);
   const actor = state?.users.find((user) => user.identityCode === session.identity_code);
   return isAdmin(actor) ? null : json({ error: "仅全体管理员可以管理活动" }, 403);
-}
-
-function rowActivity(row, editor) {
-  const { id, revision, draft, published } = row;
-  const content = editor ? draft : published;
-  return { ...JSON.parse(content), id, revision, ...(editor && { published: Boolean(published) }) };
 }
 
 export async function onRequest({ request, env }) {
@@ -31,13 +28,12 @@ export async function onRequest({ request, env }) {
     await db.prepare(`CREATE TABLE IF NOT EXISTS activities (
       id TEXT PRIMARY KEY, revision INTEGER NOT NULL, draft TEXT NOT NULL, published TEXT
     )`).run();
+    await ensureActivityContent(db);
 
     if (method === "GET") {
       if (id) {
-        const row = await db.prepare("SELECT * FROM activities WHERE id = ?").bind(id).first();
-        if (!row || (!editor && !row.published)) return json({ error: "找不到活动" }, 404);
-        const activity = rowActivity(row, editor);
-        if (!editor && activity.start > activityDay()) return json({ error: "找不到活动" }, 404);
+        const activity = await readActivityContent(db, id, editor, activityDay());
+        if (!activity) return json({ error: "找不到活动" }, 404);
         return json({ activity });
       }
       const column = editor ? "draft" : "published";
@@ -52,12 +48,12 @@ export async function onRequest({ request, env }) {
     }
 
     const length = Number(request.headers.get("content-length"));
-    if (length > 750000) return json({ error: "活动内容超过 750 KB" }, 413);
-    const raw = await request.text();
-    if (new TextEncoder().encode(raw).length > 750000) return json({ error: "活动内容超过 750 KB" }, 413);
+    if (length > MAX_ACTIVITY_REQUEST_BYTES) return json({ error: "单次保存的活动内容不能超过 24 MB" }, 413);
+    const bytes = await request.arrayBuffer();
+    if (bytes.byteLength > MAX_ACTIVITY_REQUEST_BYTES) return json({ error: "单次保存的活动内容不能超过 24 MB" }, 413);
     let body;
     try {
-      body = JSON.parse(raw);
+      body = JSON.parse(new TextDecoder().decode(bytes));
       if (!body || Array.isArray(body) || typeof body !== "object") throw new Error();
     } catch {
       return json({ error: "请提交有效的 JSON" }, 400);
@@ -68,7 +64,10 @@ export async function onRequest({ request, env }) {
     }
     if (method === "DELETE") {
       if (!id) return json({ error: "缺少活动编号" }, 400);
-      const result = await db.prepare("DELETE FROM activities WHERE id = ? AND revision = ?").bind(id, body.revision).run();
+      const [result] = await db.batch([
+        db.prepare("DELETE FROM activities WHERE id = ? AND revision = ?").bind(id, body.revision),
+        removeUnusedActivityContent(db, id),
+      ]);
       return result.meta.changes ? json({ ok: true }) : json({ error: "活动已被更新或移除，请重新读取" }, 409);
     }
     if (!["draft", "publish"].includes(body.action)) return json({ error: "请选择保存草稿或发布" }, 400);
@@ -78,18 +77,26 @@ export async function onRequest({ request, env }) {
     } catch (error) {
       return json({ error: error.message }, 400);
     }
-    const payload = JSON.stringify(activity);
+    const activityId = id || crypto.randomUUID();
+    const { reference, chunks } = prepareActivityContent(db, activityId, activity, id ? body.revision : null);
     const publish = body.action === "publish";
     if (!id) {
-      const newId = crypto.randomUUID();
-      await db.prepare("INSERT INTO activities (id, revision, draft, published) VALUES (?, 1, ?, ?)")
-        .bind(newId, payload, publish ? payload : null).run();
-      return json({ activity: { ...activity, id: newId, revision: 1, published: publish } }, 201);
+      await db.batch([
+        db.prepare("INSERT INTO activities (id, revision, draft, published) VALUES (?, 1, ?, ?)")
+          .bind(activityId, reference, publish ? reference : null),
+        ...chunks,
+      ]);
+      return json({ activity: { ...activity, id: activityId, revision: 1, published: publish } }, 201);
     }
-    const row = await db.prepare(`UPDATE activities SET revision = revision + 1, draft = ?,
+    const result = await db.batch([...chunks, db.prepare(`UPDATE activities SET revision = revision + 1, draft = ?,
       published = CASE WHEN ? THEN ? ELSE published END WHERE id = ? AND revision = ?
-      RETURNING *`).bind(payload, publish ? 1 : 0, payload, id, body.revision).first();
-    return row ? json({ activity: rowActivity(row, true) }) : json({ error: "活动已被更新或移除，请重新读取" }, 409);
+      RETURNING published IS NOT NULL AS published`).bind(reference, publish ? 1 : 0, reference, id, body.revision),
+      removeUnusedActivityContent(db, id),
+    ]);
+    const row = result[chunks.length].results[0];
+    return row
+      ? json({ activity: { ...activity, id, revision: body.revision + 1, published: Boolean(row.published) } })
+      : json({ error: "活动已被更新或移除，请重新读取" }, 409);
   } catch (error) {
     console.error("Activities API:", error);
     return json({ error: "活动服务暂时不可用，请稍后重试" }, 500);
